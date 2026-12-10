@@ -146,6 +146,7 @@
     .adm-formula-body { padding: 4px 20px 18px; }
     .adm-formula-body h4 { margin: 16px 0 6px; font-size: 0.93em; color: #444; border-left: 3px solid #3a86ff; padding-left: 8px; }
     .adm-formula-box { background: #fff; border: 1px solid #dce8ff; border-radius: 6px; padding: 10px 14px; font-size: 0.88em; font-family: monospace; line-height: 1.8; color: #222; white-space: pre-wrap; overflow-x: auto; }
+    .rate-source, .perkw-note { font-size: 0.82em; color: #666; margin: 4px 0 12px; line-height: 1.6; }
     .adm-formula-note { font-size: 0.82em; color: #888; margin: 4px 0 0; }
 
     /* グラフ表示切替 */
@@ -192,6 +193,9 @@
   </label>
   <span class="company-note"><code>?edit</code> の管理者設定で料金を変更・プリセット保存できます。</span>
 </div>
+<p class="rate-source">電気料金の出典：中部電力ミライズ「従量電灯B」料金単価（2026年11月1日改定後・税込、60A契約）
+<a href="https://miraiz.chuden.co.jp/home/electric/menu/basic/meterrate_hba/" target="_blank" rel="noopener">公式ページ</a>／
+再エネ賦課金：経済産業省 2026年度単価 4.18円/kWh（2026年5月〜2027年4月検針分）。燃料費調整額は毎月変わるため含めていません。（2026年12月10日確認）</p>
 
 <div class="slider-input-pair">
   <label>設置容量 (kW):
@@ -206,9 +210,8 @@
   </label>
 </div>
 <div class="slider-input-pair">
-  <label>kWあたり年間予測発電量 (kWh):
-    <input type="range" id="perKwGen" value="1181" min="500" max="1500" step="1" oninput="document.getElementById('perKwGenVal').value = this.value">
-    <input type="number" id="perKwGenVal" value="1181" step="1" min="500" max="1500" oninput="document.getElementById('perKwGen').value = this.value">
+  <label>kWあたり年間予測発電量 (kWh/kW):
+    <input type="number" id="perKwGen" value="" step="1" min="300" max="2000" placeholder="マップの値を入力" required>
   </label>
 </div>
 <div class="slider-input-pair">
@@ -229,8 +232,9 @@
   </select>
 </label>
 
-<p>年間発電量はこちらからご確認ください。</p>
-<a href="https://www.sonicweb-asp.jp/nagano_solar_map/">https://www.sonicweb-asp.jp/nagano_solar_map/</a>
+<p class="perkw-note">kWあたり年間予測発電量は、屋根ごとに「信州屋根ソーラーポテンシャルマップ」（長野県）で調べて入力してください。<br>
+マップの年間予測発電量(kWh/年) ÷ 設置可能容量(kW) ＝ 入力する値(kWh/kW)<br>
+<a href="https://www.sonicweb-asp.jp/nagano_solar_map/" target="_blank" rel="noopener">https://www.sonicweb-asp.jp/nagano_solar_map/</a></p>
 
 <h3>月別使用量（kWh）</h3>
 <div id="monthlyInputs">
@@ -346,30 +350,42 @@
 
 <script>
 const months = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
-let solarFactors = [0.060, 0.073, 0.066, 0.091, 0.096, 0.103, 0.092, 0.093, 0.098, 0.086, 0.079, 0.063];
+// 月別係数：相乗りくん発電所の発電実績（2018年〜2026年10月分、60発電所・185年分）の月別割合（2026-12-10更新）
+let solarFactors = [0.063, 0.068, 0.094, 0.104, 0.107, 0.099, 0.099, 0.096, 0.079, 0.070, 0.063, 0.058];
 const FIT_YEARLY    = [...Array(30)].map((_, i) => i < 4 ? 24 : (i < 10 ? 8.5 : 7));
 // AINORI_YEARLY: years 1-10 は simulate() でUIスライダー値を使用、11-12は7円、13+は0円
 const AINORI_YEARLY = [...Array(30)].map((_, i) => i < 10 ? 21 : (i < 12 ? 7 : 0));
-let BASIC_CHARGE = 1926.84;
-let TIER1_RATE   = 21.33;
-let TIER2_RATE   = 25.80;
-let TIER3_RATE   = 27.60;
-let RENEWABLE_SURCHARGE = 1.40; // 再エネ賦課金
+// 電気料金の出典（2026-12-10確認）
+//   中部電力ミライズ「従量電灯B」料金単価（2026年11月1日改定後・税込）
+//   https://miraiz.chuden.co.jp/home/electric/menu/basic/meterrate_hba/
+//   基本料金は60A契約（10Aあたり447.92円 × 6）
+//   再エネ賦課金：経済産業省 2026年度単価（2026年5月検針分〜2027年4月検針分）4.18円/kWh
+//   燃料費調整額は毎月変わるため0円で計算
+let BASIC_CHARGE = 2687.52;
+let TIER1_RATE   = 21.25;
+let TIER2_RATE   = 25.73;
+let TIER3_RATE   = 28.68;
+let RENEWABLE_SURCHARGE = 4.18; // 再エネ賦課金
 let FUEL_ADJ            = 0.00; // 燃料調整費
 const STORAGE_KEY       = 'solar-simulator-projects';
 const ADMIN_KEY         = 'solar-simulator-admin';
 const RATE_PRESETS_KEY  = 'solar-simulator-rate-presets';
 
 const ADMIN_DEFAULTS = {
-  basic: 1926.84, t1: 21.33, t2: 25.80, t3: 27.60,
-  renewable: 1.40, fuel: 0.00,
+  basic: 2687.52, t1: 21.25, t2: 25.73, t3: 28.68,
+  renewable: 4.18, fuel: 0.00,
   dir_s: 1.00, dir_se: 0.96, dir_ew: 0.83, dir_n: 0.65,
+  sf: [0.063, 0.068, 0.094, 0.104, 0.107, 0.099, 0.099, 0.096, 0.079, 0.070, 0.063, 0.058]
+};
+// 以前の既定値。ブラウザに保存された管理設定が旧既定値のままなら新しい既定値に置き換える
+const OLD_ADMIN_DEFAULTS = {
+  basic: 1926.84, t1: 21.33, t2: 25.80, t3: 27.60, renewable: 1.40,
   sf: [0.060, 0.073, 0.066, 0.091, 0.096, 0.103, 0.092, 0.093, 0.098, 0.086, 0.079, 0.063]
 };
 
-// 電力会社プリセット（概算値・2024年度時点）
+// 電力会社プリセット（中部電力は2026年11月改定後の公式単価。他社は概算値・2024年度時点で現在は画面で選べない）
 const COMPANY_PRESETS = {
-  chubu:   { basic: 1926.84, t1: 21.33, t2: 25.80, t3: 27.60, renewable: 1.40, fuel: 0.00 },
+  chubu:   { basic: 2687.52, t1: 21.25, t2: 25.73, t3: 28.68, renewable: 4.18, fuel: 0.00 },
   tokyo:   { basic: 1180.96, t1: 32.05, t2: 37.17, t3: 40.69, renewable: 3.49, fuel: 0.00 },
   kansai:  { basic:  363.00, t1: 23.78, t2: 28.01, t3: 32.27, renewable: 3.49, fuel: 0.00 },
   tohoku:  { basic: 1068.04, t1: 29.62, t2: 34.78, t3: 38.12, renewable: 3.49, fuel: 0.00 },
@@ -880,7 +896,6 @@ function applyInputs(data) {
   document.getElementById('dayRatio').value    = data.dayRatio;
   document.getElementById('dayRatioVal').value = data.dayRatio;
   document.getElementById('perKwGen').value    = data.perKwGen;
-  document.getElementById('perKwGenVal').value = data.perKwGen;
   document.getElementById('ainoriRate').value    = data.ainoriRate;
   document.getElementById('ainoriRateVal').value = data.ainoriRate;
   document.getElementById('panelDirection').value = data.panelDirection;
@@ -981,7 +996,13 @@ function populateAdminForm() {
 function getAdminSettings() {
   try {
     const saved = JSON.parse(localStorage.getItem(ADMIN_KEY));
-    if (saved) return { ...ADMIN_DEFAULTS, ...saved };
+    if (saved) {
+      ['basic', 't1', 't2', 't3', 'renewable'].forEach(k => {
+        if (saved[k] === OLD_ADMIN_DEFAULTS[k]) delete saved[k];
+      });
+      if (Array.isArray(saved.sf) && saved.sf.every((v, i) => v === OLD_ADMIN_DEFAULTS.sf[i])) delete saved.sf;
+      return { ...ADMIN_DEFAULTS, ...saved, sf: [...(saved.sf || ADMIN_DEFAULTS.sf)] };
+    }
   } catch (_) {}
   return { ...ADMIN_DEFAULTS, sf: [...ADMIN_DEFAULTS.sf] };
 }
@@ -1231,6 +1252,11 @@ function simulate() {
   const cap = parseFloat(document.getElementById("capacity").value);
   const ratio = parseFloat(document.getElementById("dayRatio").value);
   const perKwGen = parseFloat(document.getElementById("perKwGen").value);
+  if (!(perKwGen > 0)) {
+    alert('kWあたり年間予測発電量を入力してください。\n信州屋根ソーラーポテンシャルマップで屋根ごとの値を調べて入力します。');
+    document.getElementById("perKwGen").focus();
+    return;
+  }
   const usageInputs = document.querySelectorAll('#monthlyInputs input');
   const usages = Array.from(usageInputs).map(i => parseFloat(i.value) || 0);
   const panelDirection = parseFloat(document.getElementById("panelDirection").value);
@@ -1359,7 +1385,7 @@ function exportPDF() {
   const cap     = document.getElementById('capacity')?.value || '-';
   const dirSel  = document.getElementById('panelDirection');
   const dirTxt  = dirSel?.options[dirSel.selectedIndex]?.text || '-';
-  const perKw   = document.getElementById('perKwGenVal')?.value || '-';
+  const perKw   = document.getElementById('perKwGen')?.value || '-';
   const projName = document.getElementById('projectName')?.value || '';
   const dayRatio = Math.round(parseFloat(document.getElementById('dayRatio')?.value || 0.5) * 100);
 
@@ -2015,6 +2041,7 @@ function drawCumulativeChart(data) {
         月別発電量 (kWh) = パネル容量 (kW) × kWあたり年間発電量 (kWh) × <b>月別係数</b> × <b>方角係数</b>
       </div>
       <p class="adm-formula-note">月別係数・方角係数は下の「パネル方角別 発電量係数」「月別発電係数」で設定します。</p>
+      <p class="adm-formula-note">kWあたり年間発電量は、屋根ごとに信州屋根ソーラーポテンシャルマップの値を入力します（初期値なし）。月別係数の既定値は、相乗りくん発電所の発電実績（2018年〜2026年10月分、60発電所・185年分）の月別割合です。経年劣化は見込んでいません。</p>
 
       <h4>② 自己消費・余剰・購入</h4>
       <div class="adm-formula-box">
@@ -2033,6 +2060,7 @@ function drawCumulativeChart(data) {
         &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;+ (<b>再エネ賦課金</b> + <b>燃料調整費</b>) × 購入電力
       </div>
       <p class="adm-formula-note">太字の値が下の「料金設定」で変更できる項目です。</p>
+      <p class="adm-formula-note">既定値の出典：中部電力ミライズ「従量電灯B」料金単価（2026年11月1日改定後・税込、基本料金は60A＝447.92円×6）https://miraiz.chuden.co.jp/home/electric/menu/basic/meterrate_hba/ ／ 再エネ賦課金は経済産業省の2026年度単価4.18円/kWh。燃料費調整額は0円で計算。（2026年12月10日確認）</p>
 
       <h4>④ 相乗りくん月額（定額）</h4>
       <div class="adm-formula-box">
