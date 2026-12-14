@@ -216,8 +216,8 @@
 </div>
 <div class="slider-input-pair">
   <label>相乗りくん単価 (1〜10年目) [円/kWh]:
-    <input type="range" id="ainoriRate" value="21" min="10" max="30" step="0.5" oninput="document.getElementById('ainoriRateVal').value = this.value">
-    <input type="number" id="ainoriRateVal" value="21" step="0.1" min="10" max="30" oninput="document.getElementById('ainoriRate').value = this.value">
+    <input type="range" id="ainoriRate" value="20" min="10" max="30" step="0.5" oninput="document.getElementById('ainoriRateVal').value = this.value">
+    <input type="number" id="ainoriRateVal" value="20" step="0.1" min="10" max="30" oninput="document.getElementById('ainoriRate').value = this.value">
   </label>
 </div>
 
@@ -352,9 +352,9 @@
 const months = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
 // 月別係数：相乗りくん発電所の発電実績（2018年〜2026年10月分、60発電所・185年分）の月別割合（2026-12-10更新）
 let solarFactors = [0.063, 0.068, 0.094, 0.104, 0.107, 0.099, 0.099, 0.096, 0.079, 0.070, 0.063, 0.058];
-const FIT_YEARLY    = [...Array(30)].map((_, i) => i < 4 ? 24 : (i < 10 ? 8.5 : 7));
+const FIT_YEARLY    = [...Array(30)].map((_, i) => i < 4 ? 24 : (i < 10 ? 8.3 : 7));
 // AINORI_YEARLY: years 1-10 は simulate() でUIスライダー値を使用、11-12は7円、13+は0円
-const AINORI_YEARLY = [...Array(30)].map((_, i) => i < 10 ? 21 : (i < 12 ? 7 : 0));
+const AINORI_YEARLY = [...Array(30)].map((_, i) => i < 10 ? 20 : (i < 12 ? 7 : 0));
 // 電気料金の出典（2026-12-10確認）
 //   中部電力ミライズ「従量電灯B」料金単価（2026年11月1日改定後・税込）
 //   https://miraiz.chuden.co.jp/home/electric/menu/basic/meterrate_hba/
@@ -1269,7 +1269,7 @@ function simulate() {
   // 相乗りくん月額定額の計算
   //   基準発電量 = floor( floor(kW × 100)/100 × 1350 ÷ 12 )
   //   月額 = 単価(円/kWh) × 基準発電量
-  const uiAinoriRate   = parseFloat(document.getElementById('ainoriRate').value) || 21;
+  const uiAinoriRate   = parseFloat(document.getElementById('ainoriRate').value) || 20;
   const capTrunc       = Math.floor(cap * 100) / 100; // kW 小数点第3位以下切り捨て
   const monthlyBaseKwh = Math.floor(capTrunc * 1350 / 12); // 小数点以下切り捨て
 
@@ -2066,7 +2066,7 @@ function drawCumulativeChart(data) {
       <div class="adm-formula-box">
         基準発電量 = floor( floor(kW × 100) ÷ 100 × 1350 ÷ 12 )  [kWh/月]<br>
         月額 = 基準発電量 × 単価<br><br>
-        単価の推移：1〜10年目 = UIスライダー値（デフォルト21円）<br>
+        単価の推移：1〜10年目 = UIスライダー値（デフォルト20円）<br>
         &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;11〜12年目 = 7円 ／ 13年目以降 = 0円
       </div>
 
@@ -2074,7 +2074,7 @@ function drawCumulativeChart(data) {
       <div class="adm-formula-box">
         売電収入 = 余剰電力 × FIT単価<br><br>
         FIT単価の推移：1〜4年目 = 24円<br>
-        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;5〜10年目 = 8.5円 ／ 11年目以降 = 7円
+        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;5〜10年目 = 8.3円 ／ 11年目以降 = 7円
       </div>
 
       <h4>⑥ 毎月の合計支払い</h4>
