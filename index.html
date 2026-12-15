@@ -153,6 +153,10 @@
     .chart-toggles { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin: -18px 0 22px; }
     .ct-btn { padding: 4px 12px; border-radius: 14px; border: 2px solid transparent; font-size: 0.8em; cursor: pointer; background: white; transition: opacity 0.2s; white-space: nowrap; }
     .ct-btn.ds-hidden { opacity: 0.3; text-decoration: line-through; }
+    .chart-copy-row { display: flex; justify-content: flex-end; max-width: 1200px; margin: -12px auto 28px; padding: 0 8px; box-sizing: border-box; }
+    .chart-copy-btn { margin: 0; padding: 4px 12px; font-size: 0.8em; color: #1a3f6f; background: #fff; border: 1px solid #b8c6dc; border-radius: 14px; cursor: pointer; white-space: nowrap; }
+    .chart-copy-btn:hover { background: #eef3ff; }
+    .chart-copy-btn.done { color: #186028; border-color: #28a048; background: #edfdf0; }
 
     @media screen and (max-width: 600px) {
       .slider-input-pair { flex-direction: column; align-items: flex-start; }
@@ -1233,18 +1237,29 @@ function showSavings(before, after, year = 1) {
 function addCopyButtons() {
   ['genVsUsageChart', 'monthlyChart', 'yearlyChart', 'cumulativeChart'].forEach(id => {
     const existing = document.getElementById(`btn-copy-${id}`);
-    if (existing) existing.remove();
+    if (existing) existing.parentNode.remove();
     const canvas = document.getElementById(id);
+    const row = document.createElement('div');
+    row.className = 'chart-copy-row';
     const btn = document.createElement('button');
     btn.id = `btn-copy-${id}`;
-    btn.textContent = `グラフをコピー`;
+    btn.className = 'chart-copy-btn';
+    btn.textContent = '📋 グラフをコピー';
     btn.onclick = () => {
       canvas.toBlob(blob => {
-        const item = new ClipboardItem({ 'image/png': blob });
-        navigator.clipboard.write([item]);
+        navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).then(() => {
+          btn.textContent = '✓ コピーしました';
+          btn.classList.add('done');
+          setTimeout(() => { btn.textContent = '📋 グラフをコピー'; btn.classList.remove('done'); }, 2000);
+        }).catch(() => {
+          btn.textContent = 'コピーできませんでした';
+          setTimeout(() => { btn.textContent = '📋 グラフをコピー'; }, 2000);
+        });
       });
     };
-    canvas.parentNode.insertBefore(btn, canvas.nextSibling);
+    row.appendChild(btn);
+    const anchor = document.getElementById(`${id}-toggles`) || canvas;
+    anchor.parentNode.insertBefore(row, anchor.nextSibling);
   });
 }
 
@@ -1378,8 +1393,31 @@ function exportPDF() {
   if (!yearlyData.length) { alert('先にシミュレーションを実行してください。'); return; }
 
   const year    = parseInt(document.getElementById('displayYear')?.value) || 1;
-  const data    = monthlyYearlyData[year - 1];
-  const yData   = yearlyData[year - 1];
+  const data    = monthlyYearlyData[0];   // 発電量・使用量はどの年も同じ
+  const ainoriUi = parseFloat(document.getElementById('ainoriRate')?.value) || 20;
+
+  // 期間ごとの収支（1〜4年目・5〜10年目は、それぞれ毎年同じ）
+  const PERIODS = [
+    { label: '1〜4年目',  idx: 0, years: 4 },
+    { label: '5〜10年目', idx: 4, years: 6 },
+  ].map(p => {
+    const yd = yearlyData[p.idx];
+    return { ...p, data: monthlyYearlyData[p.idx], fit: FIT_YEARLY[p.idx],
+      before: Math.round(yd.今までの支払い), after: Math.round(yd.合計),
+      ainori: Math.round(yd.相乗りくん支払額), chuden: Math.round(yd.中電支払額), sell: Math.round(yd.売電収入),
+      diff: Math.round(yd.今までの支払い - yd.合計) };
+  });
+  const sum10 = Math.round(yearlyData.slice(0, 10).reduce((a, d) => a + (d.今までの支払い - d.合計), 0));
+  const sum30 = Math.round(yearlyData.reduce((a, d) => a + (d.今までの支払い - d.合計), 0));
+  const yen  = v => Math.round(v).toLocaleString();
+  const diffTxt = v => v >= 0 ? `お得 ${yen(v)} 円` : `負担増 ${yen(-v)} 円`;
+
+  // 月別支払いグラフを期間ごとに描いて画像にする（描画後、画面の表示年に戻す）
+  const monthlyImgs = PERIODS.map(p => {
+    drawMonthlyChart(p.idx + 1);
+    try { monthlyChart.stop(); monthlyChart.update('none'); return monthlyChart.toBase64Image(); } catch (e) { return ''; }
+  });
+  drawMonthlyChart(year);
 
   // 入力条件
   const cap     = document.getElementById('capacity')?.value || '-';
@@ -1393,15 +1431,11 @@ function exportPDF() {
   const totalGen    = data.見込み発電量.reduce((a, b) => a + b, 0);
   const totalUsage  = data.使用量.reduce((a, b) => a + b, 0);
   const coverRate   = totalUsage > 0 ? Math.min(100, Math.round(totalGen / totalUsage * 100)) : 0;
-  const annualBefore = Math.round(yData.今までの支払い);
-  const annualAfter  = Math.round(yData.合計);
-  const annualSaving = annualBefore - annualAfter;
-  const co2          = (totalGen * 0.00035).toFixed(2);
+  const co2         = (totalGen * 0.00035).toFixed(2);
 
   // グラフ画像
   const img = id => { const c = document.getElementById(id); return c ? c.toDataURL('image/png') : ''; };
   const genImg      = img('genVsUsageChart');
-  const monthlyImg  = img('monthlyChart');
   const yearlyImg   = img('yearlyChart');
   const cumulImg    = img('cumulativeChart');
 
@@ -1418,15 +1452,41 @@ function exportPDF() {
     { key: '売電収入',         unit: '円',  label: '売電収入' },
     { key: '合計',             unit: '円',  label: '月額合計（ソーラー後）' },
   ];
-  const tableRows = rowConf.map(({ key, unit, label }) => {
-    const vals = data[key].map(v => Math.round(v).toLocaleString());
-    const annual = Math.round(data[key].reduce((a, b) => a + b, 0)).toLocaleString();
+  const tableRows = d => rowConf.map(({ key, unit, label }) => {
+    const vals = d[key].map(v => Math.round(v).toLocaleString());
+    const annual = Math.round(d[key].reduce((a, b) => a + b, 0)).toLocaleString();
     return `<tr>
       <td class="row-label">${label}<span class="row-unit">(${unit})</span></td>
       ${vals.map(v => `<td>${v}</td>`).join('')}
       <td class="annual-col">${annual}</td>
     </tr>`;
   }).join('');
+
+  // 期間カード
+  const periodCard = p => `
+    <div class="period ${p.diff >= 0 ? 'plus' : 'minus'}">
+      <div class="period-head">${p.label}<span>（${p.years}年間・毎年同じ）</span></div>
+      <div class="period-rates">売電単価 ${p.fit}円/kWh ／ 相乗りくん単価 ${ainoriUi}円/kWh</div>
+      <table class="period-table">
+        <tr><td>ソーラー前の電気代</td><td>${yen(p.before)} 円</td></tr>
+        <tr class="sub"><td>相乗りくん支払額</td><td>${yen(p.ainori)} 円</td></tr>
+        <tr class="sub"><td>中部電力への支払い</td><td>${yen(p.chuden)} 円</td></tr>
+        <tr class="sub"><td>売電収入</td><td>−${yen(p.sell)} 円</td></tr>
+        <tr><td>ソーラー後の支払い</td><td>${yen(p.after)} 円</td></tr>
+      </table>
+      <div class="period-result">1年あたり ${diffTxt(p.diff)}</div>
+    </div>`;
+
+  // 期間ごとの月別グラフ・表
+  const periodDetail = (p, i) => `
+  <div class="page-break"></div>
+  <h2 class="sec">月別支払い推移（${p.label}・売電${p.fit}円）</h2>
+  ${monthlyImgs[i] ? `<img class="chart-img" src="${monthlyImgs[i]}">` : ''}
+  <h2 class="sec">月別シミュレーション詳細（${p.label}・毎年同じ）</h2>
+  <table class="month-table">
+    <thead><tr><th>項目</th>${mLabels.map(m => `<th>${m}</th>`).join('')}<th>年間合計</th></tr></thead>
+    <tbody>${tableRows(p.data)}</tbody>
+  </table>`;
 
   const today  = new Date();
   const dateStr = `${today.getFullYear()}年${today.getMonth()+1}月${today.getDate()}日`;
@@ -1479,6 +1539,8 @@ function exportPDF() {
   .kpi.green  .kpi-val { color: #186028; }
   .kpi.teal   .kpi-val { color: #0a5a52; }
   .kpi.orange .kpi-val { color: #904010; }
+  .kpi.red    { background: #fdecec; border-color: #c0392b; }
+  .kpi.red    .kpi-val { color: #8e1f14; }
   .kpi-unit  { font-size: 0.78em; color: #999; }
 
   /* 条件テーブル */
@@ -1514,6 +1576,28 @@ function exportPDF() {
   .month-table .annual-col { font-weight: bold; background: #eef3ff; color: #1a3f8f;
                               border-left: 1px solid #c0d0f0; }
 
+  /* 期間ごとの収支 */
+  .period-grid { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+  .period { flex: 1; min-width: 260px; border: 1px solid #d6dfec; border-top: 4px solid #2a6fcc;
+            border-radius: 6px; padding: 12px 14px; page-break-inside: avoid; }
+  .period.minus { border-top-color: #c0392b; }
+  .period-head { font-size: 1.05em; font-weight: bold; color: #1a3f6f; }
+  .period-head span { font-size: 0.8em; font-weight: normal; color: #666; margin-left: 4px; }
+  .period-rates { font-size: 0.8em; color: #555; margin: 4px 0 8px; }
+  .period-table { width: 100%; border-collapse: collapse; font-size: 0.88em; }
+  .period-table td { padding: 3px 4px; border-bottom: 1px solid #eef0f4; }
+  .period-table td:last-child { text-align: right; white-space: nowrap; }
+  .period-table tr.sub td { color: #555; font-size: 0.92em; }
+  .period-table tr.sub td:first-child { padding-left: 16px; }
+  .period-result { margin-top: 10px; padding: 8px 10px; border-radius: 4px; font-weight: bold;
+                   font-size: 1.1em; text-align: center; background: #edfdf0; color: #186028; }
+  .period.minus .period-result { background: #fdecec; color: #8e1f14; }
+  .total-line { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px;
+                background: #f6f7fa; border-radius: 6px; padding: 10px 14px; font-size: 0.95em; }
+  .total-line b.minus { color: #8e1f14; }
+  .total-line b.plus  { color: #186028; }
+  .note { font-size: 0.78em; color: #666; margin-top: 6px; line-height: 1.6; }
+
   .footer { text-align: center; font-size: 0.72em; color: #bbb; margin-top: 28px;
             padding-top: 10px; border-top: 1px solid #eee; }
 </style>
@@ -1531,7 +1615,7 @@ function exportPDF() {
   <div class="rpt-header">
     <h1>太陽光シミュレーション結果レポート</h1>
     <div class="sub">NPO法人上田市民エネルギー 相乗りくんサービス</div>
-    <div class="meta">${projName ? `案件名: ${projName}　｜　` : ''}作成日: ${dateStr}　｜　表示年: ${year}年目</div>
+    <div class="meta">${projName ? `案件名: ${projName}　｜　` : ''}作成日: ${dateStr}</div>
   </div>
 
   <!-- KPIボックス -->
@@ -1551,17 +1635,26 @@ function exportPDF() {
       <div class="kpi-val">${coverRate}</div>
       <div class="kpi-unit">%</div>
     </div>
-    <div class="kpi green">
-      <div class="kpi-label">年間削減額</div>
-      <div class="kpi-val">${annualSaving.toLocaleString()}</div>
-      <div class="kpi-unit">円 / 年</div>
+    <div class="kpi ${sum10 < 0 ? 'red' : 'green'}">
+      <div class="kpi-label">10年間の収支合計</div>
+      <div class="kpi-val">${sum10 < 0 ? '−' : ''}${yen(Math.abs(sum10))}</div>
+      <div class="kpi-unit">円（${sum10 < 0 ? '負担増' : 'お得'}）</div>
     </div>
     <div class="kpi orange">
-      <div class="kpi-label">30年間削減合計</div>
-      <div class="kpi-val">${Math.round(yearlyData.reduce((a,d) => a + (d.今までの支払い - d.合計), 0)).toLocaleString()}</div>
-      <div class="kpi-unit">円</div>
+      <div class="kpi-label">30年間の収支合計</div>
+      <div class="kpi-val">${sum30 < 0 ? '−' : ''}${yen(Math.abs(sum30))}</div>
+      <div class="kpi-unit">円（${sum30 < 0 ? '負担増' : 'お得'}）</div>
     </div>
   </div>
+
+  <!-- 期間ごとの年間収支 -->
+  <h2 class="sec">期間ごとの年間収支（ソーラー前と比べて）</h2>
+  <div class="period-grid">${PERIODS.map(periodCard).join('')}</div>
+  <div class="total-line">
+    <span>1〜10年目の合計（1〜4年目×4年 ＋ 5〜10年目×6年）</span>
+    <b class="${sum10 < 0 ? 'minus' : 'plus'}">${diffTxt(sum10)}</b>
+  </div>
+  <p class="note">※5年目から売電単価が下がるため、5〜10年目は1〜4年目より収支が悪くなります。11〜12年目は相乗りくん単価7円、13年目以降は0円で計算しています（30年間の推移は最後のページのグラフ）。</p>
 
   <!-- シミュレーション条件 -->
   <h2 class="sec">シミュレーション条件</h2>
@@ -1570,12 +1663,12 @@ function exportPDF() {
         <td class="cond-key">パネルの向き</td><td class="cond-val">${dirTxt}</td></tr>
     <tr><td class="cond-key">年間発電量/kW</td><td class="cond-val">${Number(perKw).toLocaleString()} kWh/kW</td>
         <td class="cond-key">昼間使用比率</td><td class="cond-val">${dayRatio}%</td></tr>
-    <tr><td class="cond-key">ソーラー前 年間電気代</td><td class="cond-val">${annualBefore.toLocaleString()} 円</td>
-        <td class="cond-key">ソーラー後 年間電気代</td><td class="cond-val">${annualAfter.toLocaleString()} 円</td></tr>
+    <tr><td class="cond-key">相乗りくん単価</td><td class="cond-val">${ainoriUi} 円/kWh（1〜10年目）</td>
+        <td class="cond-key">ソーラー前 年間電気代</td><td class="cond-val">${yen(PERIODS[0].before)} 円</td></tr>
   </table>
 
   <!-- 発電量vs使用量グラフ -->
-  <h2 class="sec">月別発電量 ＆ 電気使用量比較（${year}年目）</h2>
+  <h2 class="sec">月別発電量 ＆ 電気使用量比較</h2>
   ${genImg ? `<img class="chart-img" src="${genImg}">` : '<p style="color:#aaa">グラフ画像なし</p>'}
 
   <!-- CO2 -->
@@ -1586,23 +1679,8 @@ function exportPDF() {
     <div class="co2-desc">年間CO₂削減量の見込み<br>（0.35 kg-CO₂/kWh で算出）</div>
   </div>
 
-  <!-- 月別支払いグラフ -->
-  <div class="page-break"></div>
-  <h2 class="sec">月別支払い推移（${year}年目）</h2>
-  ${monthlyImg ? `<img class="chart-img" src="${monthlyImg}">` : ''}
-
-  <!-- 月別詳細テーブル -->
-  <h2 class="sec">月別シミュレーション詳細（${year}年目）</h2>
-  <table class="month-table">
-    <thead>
-      <tr>
-        <th>項目</th>
-        ${mLabels.map(m => `<th>${m}</th>`).join('')}
-        <th>年間合計</th>
-      </tr>
-    </thead>
-    <tbody>${tableRows}</tbody>
-  </table>
+  <!-- 期間ごとの月別グラフ・表 -->
+  ${PERIODS.map(periodDetail).join('')}
 
   <!-- 年別・累積グラフ -->
   <div class="page-break"></div>
